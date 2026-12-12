@@ -1,5 +1,6 @@
 """Drive one complete turn through the unchanged interactive chat executable."""
 import json
+import argparse
 import os
 import re
 import selectors
@@ -7,10 +8,16 @@ import subprocess
 import time
 from pathlib import Path
 
+parser = argparse.ArgumentParser()
+parser.add_argument('--implementation', default='all_techniques', choices=['reference', 'loop_unrolling', 'multithreading', 'simd_programming', 'multithreading_loop_unrolling', 'all_techniques'])
+parser.add_argument('--evidence-prefix', default='')
+args = parser.parse_args()
+assert '/' not in args.evidence_prefix and '\\' not in args.evidence_prefix
 out = Path('../evidence')
+out.mkdir(exist_ok=True)
 prompt = 'Reply with one short sentence: What is 2 plus 2?'
 summary = {'source_sha': os.environ['GITHUB_SHA'], 'model': 'LLaMA_7B_2_chat',
-           'quantization': 'QM_x86', 'implementation': 'all_techniques',
+           'quantization': 'QM_x86', 'implementation': args.implementation,
            'prompt': prompt, 'original_n_predict': 512,
            'original_chat_source_unchanged': True, 'completed_turn': False}
 started = time.monotonic()
@@ -59,7 +66,7 @@ finally:
             process.kill()
             process.wait()
     summary['interactive_process_returncode'] = process.returncode
-    (out / 'chat-transcript.log').write_bytes(data)
-    (out / 'chat-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+    (out / (args.evidence_prefix+'chat-transcript.log')).write_bytes(data)
+    (out / (args.evidence_prefix+'chat-summary.json')).write_text(json.dumps(summary, indent=2) + '\n')
     stream.close()
 print(json.dumps(summary, indent=2))

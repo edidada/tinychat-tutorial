@@ -1,0 +1,51 @@
+name: EML Lab5 six original end-to-end chat comparisons
+on:
+  push:
+    branches: [edidada/eml-lab5]
+    paths: ['.github/workflows/lab5-chat-comparison.yml', 'validation/run_original_chat.py', 'validation/summarize_chat_comparison.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-chat-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      MAKEFLAGS: -l2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Initialize required dependency and record configuration
+        run: |
+          git submodule update --init --depth 1 transformer/json
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/source-sha.txt
+          lscpu > evidence/lscpu.txt
+          g++ --version > evidence/compiler.txt
+          cp transformer/Makefile evidence/original-Makefile
+          git submodule status -- transformer/json > evidence/submodules.txt
+          git diff f24121529bbbb34582bbc78f0f7c36bd3488fc26 -- kernels/starter_code > evidence/implementation-x86.patch
+      - name: Download unchanged official model once for all six implementations
+        working-directory: transformer
+        run: |
+          python -m pip install requests tqdm
+          set -o pipefail
+          timeout 45m python -u download_model.py --model LLaMA_7B_2_chat --QM QM_x86 2>&1 | tee ../evidence/model-download.log
+          test -s INT4/models/LLaMA_7B_2_chat/lm_head/weight_int4.bin
+      - name: Six original tests and six complete unchanged chat turns
+        working-directory: transformer
+        shell: bash
+        run: |
+          set -euo pipefail
+          for implementation in reference loop_unrolling multithreading simd_programming multithreading_loop_unrolling all_techniques; do
+            timeout 15m bash evaluate.sh "$implementation" 2>&1 | tee "../evidence/${implementation}-evaluation.log"
+            timeout 31m python -u ../validation/run_original_chat.py --implementation "$implementation" --evidence-prefix "${implementation}-"
+          done
+          python ../validation/summarize_chat_comparison.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eml-lab5-six-original-chat-comparisons
+          path: evidence
+          retention-days: 30
