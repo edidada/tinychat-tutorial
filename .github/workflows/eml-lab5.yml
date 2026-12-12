@@ -13,6 +13,8 @@ jobs:
       MAKEFLAGS: -l2
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Initialize required JSON dependency only
         run: git submodule update --init --depth 1 transformer/json
       - name: Record original configuration
