@@ -40,6 +40,9 @@ jobs:
           set -o pipefail
           timeout 45m bash evaluate.sh 2>&1 | tee ../evidence/evaluation.log
           python ../validation/summarize_evaluation.py
+      - name: Complete one turn in unchanged LLaMA2 chat
+        working-directory: transformer
+        run: python -u ../validation/run_original_chat.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
