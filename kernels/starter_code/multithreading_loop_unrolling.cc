@@ -89,9 +89,23 @@ static void *multithreading_loop_unrolling_worker_func(void *args) {
                 int intermediate_sum0_2nd = 0, intermediate_sum1_2nd = 0, intermediate_sum2_2nd = 0,
                     intermediate_sum3_2nd = 0;
                 for (int qj = 0; qj < 32; qj++) {
-                    // TODO: decode a packed byte into two int8 in the range of (-8, 7)
+                    const int w0_low = (w0_int4[qj] & 15) - 8;
+                    const int w0_high = (w0_int4[qj] >> 4) - 8;
+const int w1_low = (w1_int4[qj] & 15) - 8;
+                    const int w1_high = (w1_int4[qj] >> 4) - 8;
+const int w2_low = (w2_int4[qj] & 15) - 8;
+                    const int w2_high = (w2_int4[qj] >> 4) - 8;
+const int w3_low = (w3_int4[qj] & 15) - 8;
+                    const int w3_high = (w3_int4[qj] >> 4) - 8;
 
-                    // TODO: int8 multiply and accumulate operation
+                    intermediate_sum0 += a_int8[qj] * w0_low;
+                    intermediate_sum0_2nd += a_int8[qj + 32] * w0_high;
+intermediate_sum1 += a_int8[qj] * w1_low;
+                    intermediate_sum1_2nd += a_int8[qj + 32] * w1_high;
+intermediate_sum2 += a_int8[qj] * w2_low;
+                    intermediate_sum2_2nd += a_int8[qj + 32] * w2_high;
+intermediate_sum3 += a_int8[qj] * w3_low;
+                    intermediate_sum3_2nd += a_int8[qj + 32] * w3_high;
                 }
                 // dequantize the sum into floating point
                 acc0 += (float)intermediate_sum0 * s_a * s_w0;
@@ -130,8 +144,19 @@ void MatmulOperator::mat_mul_multithreading_loop_unrolling(struct matmul_params 
     struct multithreading_loop_unrolling_thread_args threads_args[num_thread];
     assert(params->block_size == 32);  // support block size 32 for now
 
-    // TODO: Thread creation
+    // Partition complete output columns; each worker owns disjoint C entries.
+    assert(C->column % 4 == 0);
+    bool launched[num_thread];
+    for (int t = 0; t < num_thread; ++t) {
+        threads_args[t].start = ((C->column / 4) * t / num_thread) * 4;
+        threads_args[t].end = ((C->column / 4) * (t + 1) / num_thread) * 4;
+        threads_args[t].params = params;
+        launched[t] = pthread_create(&thread_pool[t], NULL, multithreading_loop_unrolling_worker_func, &threads_args[t]) == 0;
+        if (!launched[t]) multithreading_loop_unrolling_worker_func(&threads_args[t]);
+    }
 
-    // TODO: Join threads
+    for (int t = 0; t < num_thread; ++t) {
+        if (launched[t] && pthread_join(thread_pool[t], NULL) != 0) std::abort();
+    }
 };
 }  // namespace matmul

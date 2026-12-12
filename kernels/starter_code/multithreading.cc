@@ -109,8 +109,19 @@ void MatmulOperator::mat_mul_multithreading(struct matmul_params* params) {
     pthread_t thread_pool[num_thread];
     struct multithreading_thread_args threads_args[num_thread];
 
-    // TODO: Thread creation
+    // Partition complete output columns; each worker owns disjoint C entries.
+    assert(C->column % 1 == 0);
+    bool launched[num_thread];
+    for (int t = 0; t < num_thread; ++t) {
+        threads_args[t].start = ((C->column / 1) * t / num_thread) * 1;
+        threads_args[t].end = ((C->column / 1) * (t + 1) / num_thread) * 1;
+        threads_args[t].params = params;
+        launched[t] = pthread_create(&thread_pool[t], NULL, multithreading_worker_func, &threads_args[t]) == 0;
+        if (!launched[t]) multithreading_worker_func(&threads_args[t]);
+    }
 
-    // TODO: Join threads
+    for (int t = 0; t < num_thread; ++t) {
+        if (launched[t] && pthread_join(thread_pool[t], NULL) != 0) std::abort();
+    }
 };
 }  // namespace matmul

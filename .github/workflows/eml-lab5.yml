@@ -1,0 +1,45 @@
+name: EML Lab5 original x86 evaluation
+on:
+  push:
+    branches: [edidada/eml-lab5]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-evaluation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      MAKEFLAGS: -l2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize required JSON dependency only
+        run: git submodule update --init --depth 1 transformer/json
+      - name: Record original configuration
+        run: |
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/source-sha.txt
+          git submodule status -- transformer/json > evidence/submodules.txt
+          lscpu > evidence/lscpu.txt
+          g++ --version > evidence/compiler.txt
+          cp transformer/Makefile evidence/original-Makefile
+          git diff f24121529bbbb34582bbc78f0f7c36bd3488fc26 -- kernels/starter_code > evidence/implementation-x86.patch
+          echo 'MAKEFLAGS=-l2; original compiler flags, test dimensions and iteration counts retained' > evidence/build-environment.txt
+      - name: Download original LLaMA2 7B chat QM_x86 model
+        working-directory: transformer
+        run: |
+          python -m pip install requests tqdm
+          set -o pipefail
+          timeout 45m python -u download_model.py --model LLaMA_7B_2_chat --QM QM_x86 2>&1 | tee ../evidence/model-download.log
+          test -s INT4/models/LLaMA_7B_2_chat/lm_head/weight_int4.bin
+      - name: Original full six-implementation evaluation
+        working-directory: transformer
+        run: |
+          set -o pipefail
+          timeout 45m bash evaluate.sh 2>&1 | tee ../evidence/evaluation.log
+          python ../validation/summarize_evaluation.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eml-lab5-original-x86-evaluation
+          path: evidence

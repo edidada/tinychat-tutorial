@@ -123,7 +123,8 @@ void MatmulOperator::mat_mul_simd_programming(struct matmul_params *params) {
                 // Hint: using `_mm256_sub_epi8` to the lower-half and upper-half vectors of weights
                 // Note: Store the lower half and upper half of weights into `w_0` and `w_128`, respectively
                 const __m256i zero_point = _mm256_set1_epi8(8);
-                __m256i w_0, w_128;
+                __m256i w_0 = _mm256_sub_epi8(_mm256_and_si256(raw_w, lowMask), zero_point);
+                __m256i w_128 = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi16(raw_w, 4), lowMask), zero_point);
 
                 // Perform int8 dot product with _mm256_maddubs_epi16
                 /* Syntax of _mm256_maddubs_epi16:
@@ -142,8 +143,8 @@ void MatmulOperator::mat_mul_simd_programming(struct matmul_params *params) {
                 const __m256i ax = _mm256_sign_epi8(w_0, w_0);
                 const __m256i ax2 = _mm256_sign_epi8(w_128, w_128);
                 // Load activation
-                __m256i activation = a_start[0];
-                __m256i activation2 = a_start[1];
+                __m256i activation = _mm256_loadu_si256(a_start);
+                __m256i activation2 = _mm256_loadu_si256(a_start + 1);
                 // Sign the values of the y vectors
                 const __m256i sy = _mm256_sign_epi8(activation, w_0);
                 const __m256i sy2 = _mm256_sign_epi8(activation2, w_128);
@@ -153,6 +154,8 @@ void MatmulOperator::mat_mul_simd_programming(struct matmul_params *params) {
                 // dot = ax * sy
                 // dot2 = ax2 * sy2
 
+                dot = _mm256_maddubs_epi16(ax, sy);
+                dot2 = _mm256_maddubs_epi16(ax2, sy2);
                 // Convert int32 vectors to floating point vectors
                 const __m256i ones = _mm256_set1_epi16(1);
                 const __m256i summed_pairs = _mm256_madd_epi16(ones, dot);

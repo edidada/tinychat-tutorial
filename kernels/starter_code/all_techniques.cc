@@ -132,7 +132,10 @@ static void *all_techniques_worker_func(void *args) {
                 // `w_128`, respectively For the last two blocks store the lower half and upper half of weights into
                 // `w_0_next` and `w_128_next`, respectively
                 const __m256i zero_point = _mm256_set1_epi8(8);
-                __m256i w_0, w_128, w_0_next, w_128_next;
+                __m256i w_0 = _mm256_sub_epi8(_mm256_and_si256(raw_w, lowMask), zero_point);
+                __m256i w_128 = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi16(raw_w, 4), lowMask), zero_point);
+                __m256i w_0_next = _mm256_sub_epi8(_mm256_and_si256(raw_w_next, lowMask), zero_point);
+                __m256i w_128_next = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi16(raw_w_next, 4), lowMask), zero_point);
 
                 // Perform int8 dot product with _mm256_maddubs_epi16
                 /* Syntax of _mm256_maddubs_epi16:
@@ -153,10 +156,10 @@ static void *all_techniques_worker_func(void *args) {
                 const __m256i ax2 = _mm256_sign_epi8(w_128, w_128);
                 const __m256i ax2_next = _mm256_sign_epi8(w_128_next, w_128_next);
                 // Load activation
-                __m256i activation = a_start[0];
-                __m256i activation2 = a_start[1];
-                __m256i activation_next = a_start[2];
-                __m256i activation2_next = a_start[3];
+                __m256i activation = _mm256_loadu_si256(a_start);
+                __m256i activation2 = _mm256_loadu_si256(a_start + 1);
+                __m256i activation_next = _mm256_loadu_si256(a_start + 2);
+                __m256i activation2_next = _mm256_loadu_si256(a_start + 3);
                 // Sign the values of the y vectors
                 const __m256i sy = _mm256_sign_epi8(activation, w_0);
                 const __m256i sy_next = _mm256_sign_epi8(activation_next, w_0_next);
@@ -170,6 +173,10 @@ static void *all_techniques_worker_func(void *args) {
                 // dot3 = ax_next * sy_next
                 // dot4 = ax2_next * sy2_next
 
+                dot = _mm256_maddubs_epi16(ax, sy);
+                dot2 = _mm256_maddubs_epi16(ax2, sy2);
+                dot3 = _mm256_maddubs_epi16(ax_next, sy_next);
+                dot4 = _mm256_maddubs_epi16(ax2_next, sy2_next);
                 // Convert int32 vectors to floating point vectors
                 const __m256i ones = _mm256_set1_epi16(1);
                 const __m256i summed_pairs = _mm256_madd_epi16(ones, dot);
@@ -221,8 +228,19 @@ void MatmulOperator::mat_mul_all_techniques(struct matmul_params *params) {
     struct w4a8_thread_args threads_args[num_thread];
     assert(params->block_size == 32);  // support block size 32 for now
 
-    // TODO: Thread creation
+    // Partition complete output columns; each worker owns disjoint C entries.
+    assert(C->column % 1 == 0);
+    bool launched[num_thread];
+    for (int t = 0; t < num_thread; ++t) {
+        threads_args[t].start_j = ((C->column / 1) * t / num_thread) * 1;
+        threads_args[t].end_j = ((C->column / 1) * (t + 1) / num_thread) * 1;
+        threads_args[t].params = params;
+        launched[t] = pthread_create(&thread_pool[t], NULL, all_techniques_worker_func, &threads_args[t]) == 0;
+        if (!launched[t]) all_techniques_worker_func(&threads_args[t]);
+    }
 
-    // TODO: Join threads
+    for (int t = 0; t < num_thread; ++t) {
+        if (launched[t] && pthread_join(thread_pool[t], NULL) != 0) std::abort();
+    }
 };
 }  // namespace matmul
